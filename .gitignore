@@ -33,9 +33,11 @@ migrate_working_dir/
 # Build outputs
 app.*.symbols
 app.*.map.json
+/android/build/
 /android/app/debug
 /android/app/profile
 /android/app/release
+**/flutter/ephemeral/
 
 # Environment & local secrets
 .env
