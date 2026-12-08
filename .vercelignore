@@ -1,0 +1,23 @@
+# Folder platform yang tidak dibutuhkan untuk build web
+android/
+ios/
+linux/
+macos/
+windows/
+test/
+docs/
+
+# Artefak lokal
+build/
+.dart_tool/
+.flutter/
+.pub-cache/
+coverage/
+.idea/
+*.iml
+*.log
+
+# Berkas yang tidak relevan untuk deploy
+README.md
+.env
+.env.*

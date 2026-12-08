@@ -1,0 +1,20 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - linux/**
+    - macos/**
+    - windows/**
+    - web/**
+  errors:
+    # Flutter 3.47+ menandai package:flutter/material.dart sebagai deprecated
+    # karena migrasi ke package:material_ui. Migrasinya belum dilakukan,
+    # jadi peringatan ini diabaikan agar `flutter analyze` tetap bersih.
+    deprecated_member_use: ignore
+
+linter:
+  rules:
+    # Tambahkan aturan lint tambahan di sini bila diperlukan.

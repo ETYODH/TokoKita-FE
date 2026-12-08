@@ -1,0 +1,247 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../config/theme.dart';
+import '../../services/api_service.dart';
+import '../../utils/formatters.dart';
+import '../../widgets/empty_state.dart';
+import '../../widgets/transaction_card.dart';
+
+class RiwayatTransaksiScreen extends StatefulWidget {
+  /// Data awal dari Dashboard Kasir supaya halaman langsung terisi.
+  final List<dynamic>? initialData;
+
+  const RiwayatTransaksiScreen({super.key, this.initialData});
+
+  @override
+  State<RiwayatTransaksiScreen> createState() => _RiwayatTransaksiScreenState();
+}
+
+class _RiwayatTransaksiScreenState extends State<RiwayatTransaksiScreen> {
+  static const List<String> _filterLabel = ['All', 'Completed', 'Pending'];
+
+  late List<dynamic> _transaksis = widget.initialData ?? [];
+  late bool _loading = (widget.initialData ?? []).isEmpty;
+  int _filter = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetch(silent: _transaksis.isNotEmpty);
+  }
+
+  Future<void> _fetch({bool silent = false}) async {
+    if (!silent) setState(() => _loading = true);
+
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('token') ?? '';
+    final data = await ApiService.getAllTransaksi(token);
+
+    if (!mounted) return;
+    setState(() {
+      _transaksis = data;
+      _loading = false;
+    });
+  }
+
+  bool _cocokFilter(dynamic trx) {
+    if (_filter == 0) return true;
+    final status = trx is Map
+        ? (trx['status'] ?? 'selesai').toString().toLowerCase()
+        : 'selesai';
+
+    final bool selesai =
+        status == 'selesai' || status == 'berhasil' || status == 'sukses';
+    final bool menunggu =
+        status == 'pending' || status == 'menunggu' || status == 'proses';
+
+    return _filter == 1 ? selesai : menunggu;
+  }
+
+  int get _pendapatan => _transaksis.fold(0, (sum, trx) {
+    if (trx is! Map) return sum;
+    final total = trx['totalHarga'];
+    if (total is num) return sum + total.toInt();
+    return sum + (int.tryParse(total?.toString() ?? '') ?? 0);
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _transaksis.where(_cocokFilter).toList();
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        backgroundColor: AppColors.background,
+        title: const Text('Transaction History'),
+        titleTextStyle: Theme.of(context).textTheme.titleLarge,
+      ),
+      body: RefreshIndicator(
+        onRefresh: () => _fetch(silent: _transaksis.isNotEmpty),
+        color: AppColors.primary,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.xs,
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _InfoPill(
+                        icon: Icons.receipt_long_rounded,
+                        label: '${_transaksis.length} transactions',
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: _InfoPill(
+                        icon: Icons.payments_outlined,
+                        label: Formatters.rupiahRingkas(_pendapatan),
+                        highlight: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: 40,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg,
+                  ),
+                  itemCount: _filterLabel.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(width: AppSpacing.sm),
+                  itemBuilder: (context, index) {
+                    final selected = _filter == index;
+                    return GestureDetector(
+                      onTap: () => setState(() => _filter = index),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.lg,
+                        ),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? AppColors.primary
+                              : AppColors.surface,
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                          border: Border.all(
+                            color: selected
+                                ? AppColors.primary
+                                : AppColors.border,
+                          ),
+                        ),
+                        child: Text(
+                          _filterLabel[index],
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: selected
+                                ? Colors.white
+                                : AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+            const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.md)),
+            if (_loading)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (data.isEmpty)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: EmptyState(
+                  icon: Icons.receipt_long_outlined,
+                  title: 'No transactions',
+                  subtitle: 'No transactions for this filter.',
+                  actionLabel: 'Reload',
+                  onAction: () => _fetch(),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                sliver: SliverList.separated(
+                  itemCount: data.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(height: AppSpacing.md),
+                  itemBuilder: (context, index) =>
+                      TransactionCard(trx: data[index] as Map<String, dynamic>),
+                ),
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.xxl)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool highlight;
+
+  const _InfoPill({
+    required this.icon,
+    required this.label,
+    this.highlight = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.md,
+      ),
+      decoration: BoxDecoration(
+        color: highlight ? AppColors.primarySoft : AppColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: highlight ? AppColors.primarySoft : AppColors.border,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            icon,
+            size: 16,
+            color: highlight ? AppColors.primaryDark : AppColors.textSecondary,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: highlight
+                    ? AppColors.primaryDark
+                    : AppColors.textSecondary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
