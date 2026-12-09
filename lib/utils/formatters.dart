@@ -77,12 +77,17 @@ class Formatters {
     return '${_hari[date.weekday - 1]}, ${date.day} ${_bulan[date.month - 1]} ${date.year}';
   }
 
+  /// "14:05"
+  static String jam(DateTime date) {
+    final jam = date.hour.toString().padLeft(2, '0');
+    final menit = date.minute.toString().padLeft(2, '0');
+    return '$jam:$menit';
+  }
+
   /// "1 Des 2026 • 14:05"
   static String tanggalJam(DateTime date) {
     final bulan = _bulan[date.month - 1];
     final bulanSingkat = bulan.length > 3 ? bulan.substring(0, 3) : bulan;
-    final jam = date.hour.toString().padLeft(2, '0');
-    final menit = date.minute.toString().padLeft(2, '0');
-    return '${date.day} $bulanSingkat ${date.year} • $jam:$menit';
+    return '${date.day} $bulanSingkat ${date.year} • ${jam(date)}';
   }
 }
