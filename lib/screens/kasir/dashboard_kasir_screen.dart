@@ -3,8 +3,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/app_transitions.dart';
 import '../../config/theme.dart';
 import '../../services/api_service.dart';
+import '../../utils/auto_refresh_mixin.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/refresh_icon_button.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/transaction_card.dart';
 import '../auth/login_staff_screen.dart';
@@ -18,10 +20,22 @@ class DashboardKasirScreen extends StatefulWidget {
   State<DashboardKasirScreen> createState() => _DashboardKasirScreenState();
 }
 
-class _DashboardKasirScreenState extends State<DashboardKasirScreen> {
+class _DashboardKasirScreenState extends State<DashboardKasirScreen>
+    with AutoRefreshMixin {
   List<dynamic> _transaksis = [];
   bool _loading = true;
+  bool _refreshing = false;
+  bool _sedangMemuat = false;
   String _username = 'Cashier';
+  DateTime? _terakhirDiperbarui;
+
+  /// Kasir melihat pesanan baru maksimal 30 detik setelah masuk, tanpa perlu
+  /// restart aplikasi.
+  @override
+  Duration get autoRefreshInterval => const Duration(seconds: 30);
+
+  @override
+  Future<void> onAutoRefresh() => _fetchTransaksi(silent: true);
 
   @override
   void initState() {
@@ -37,19 +51,40 @@ class _DashboardKasirScreenState extends State<DashboardKasirScreen> {
     await _fetchTransaksi();
   }
 
-  Future<void> _fetchTransaksi() async {
-    setState(() => _loading = true);
+  Future<void> _fetchTransaksi({bool silent = false}) async {
+    if (_sedangMemuat) return;
+    _sedangMemuat = true;
 
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token') ?? '';
-    final data = await ApiService.getAllTransaksi(token);
+    if (silent) {
+      if (mounted) setState(() => _refreshing = true);
+    } else {
+      setState(() => _loading = true);
+    }
 
-    if (!mounted) return;
-    setState(() {
-      _transaksis = data;
-      _loading = false;
-    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('token') ?? '';
+      final data = await ApiService.getAllTransaksi(token);
+
+      if (!mounted) return;
+      setState(() {
+        // Saat refresh diam-diam gagal (API mengembalikan list kosong karena
+        // jaringan bermasalah), pertahankan data lama agar layar tidak kosong.
+        final gagalDiamDiam = silent && data.isEmpty && _transaksis.isNotEmpty;
+        if (!gagalDiamDiam) {
+          _transaksis = data;
+          _terakhirDiperbarui = DateTime.now();
+        }
+        _loading = false;
+      });
+    } finally {
+      _sedangMemuat = false;
+      if (mounted) setState(() => _refreshing = false);
+    }
   }
+
+  /// Refresh manual dari tombol di header.
+  Future<void> _refreshManual() => _fetchTransaksi(silent: true);
 
   // --- Ringkasan hari ini ------------------------------------------------
   List<dynamic> get _transaksiHariIni {
@@ -128,7 +163,7 @@ class _DashboardKasirScreenState extends State<DashboardKasirScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: RefreshIndicator(
-        onRefresh: _fetchTransaksi,
+        onRefresh: _refreshManual,
         color: AppColors.primary,
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -139,6 +174,9 @@ class _DashboardKasirScreenState extends State<DashboardKasirScreen> {
               _Header(
                 username: _username,
                 onLogout: _logout,
+                onRefresh: _refreshManual,
+                refreshing: _loading || _refreshing,
+                terakhirDiperbarui: _terakhirDiperbarui,
                 jumlahTransaksi: jumlahHariIni,
                 pendapatan: _pendapatanHariIni,
               ),
@@ -162,7 +200,7 @@ class _DashboardKasirScreenState extends State<DashboardKasirScreen> {
                         onTap: () => Navigator.push(
                           context,
                           SharedAxisPageRoute(page: KelolaProdukScreen()),
-                        ).then((_) => _fetchTransaksi()),
+                        ).then((_) => _refreshManual()),
                       ),
                     ),
                     const SizedBox(width: AppSpacing.md),
@@ -199,7 +237,7 @@ class _DashboardKasirScreenState extends State<DashboardKasirScreen> {
                   title: 'No incoming orders yet',
                   subtitle: 'Customer orders will appear here automatically.',
                   actionLabel: 'Reload',
-                  onAction: _fetchTransaksi,
+                  onAction: _refreshManual,
                 )
               else
                 Padding(
@@ -233,18 +271,28 @@ class _DashboardKasirScreenState extends State<DashboardKasirScreen> {
 class _Header extends StatelessWidget {
   final String username;
   final VoidCallback onLogout;
+  final VoidCallback onRefresh;
+  final bool refreshing;
+  final DateTime? terakhirDiperbarui;
   final int jumlahTransaksi;
   final int pendapatan;
 
   const _Header({
     required this.username,
     required this.onLogout,
+    required this.onRefresh,
+    required this.refreshing,
+    required this.terakhirDiperbarui,
     required this.jumlahTransaksi,
     required this.pendapatan,
   });
 
   @override
   Widget build(BuildContext context) {
+    final tanggal = Formatters.tanggalPanjang(DateTime.now());
+    final subtitle = terakhirDiperbarui == null
+        ? tanggal
+        : '$tanggal • Updated ${Formatters.jam(terakhirDiperbarui!)}';
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: const BoxDecoration(
@@ -322,7 +370,9 @@ class _Header extends StatelessWidget {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              Formatters.tanggalPanjang(DateTime.now()),
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 11,
                                 color: Colors.white.withValues(alpha: 0.8),
@@ -330,6 +380,11 @@ class _Header extends StatelessWidget {
                             ),
                           ],
                         ),
+                      ),
+                      RefreshIconButton(
+                        loading: refreshing,
+                        onPressed: onRefresh,
+                        tooltip: 'Refresh data',
                       ),
                       IconButton(
                         tooltip: 'Logout',
