@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/theme.dart';
 import '../../services/api_service.dart';
+import '../../utils/auto_refresh_mixin.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/refresh_icon_button.dart';
 import '../../widgets/transaction_card.dart';
 
 class RiwayatTransaksiScreen extends StatefulWidget {
@@ -16,12 +18,22 @@ class RiwayatTransaksiScreen extends StatefulWidget {
   State<RiwayatTransaksiScreen> createState() => _RiwayatTransaksiScreenState();
 }
 
-class _RiwayatTransaksiScreenState extends State<RiwayatTransaksiScreen> {
+class _RiwayatTransaksiScreenState extends State<RiwayatTransaksiScreen>
+    with AutoRefreshMixin {
   static const List<String> _filterLabel = ['All', 'Completed', 'Pending'];
 
   late List<dynamic> _transaksis = widget.initialData ?? [];
   late bool _loading = (widget.initialData ?? []).isEmpty;
+  bool _refreshing = false;
+  bool _sedangMemuat = false;
   int _filter = 0;
+
+  /// Riwayat juga ikut ter-update otomatis tanpa restart aplikasi.
+  @override
+  Duration get autoRefreshInterval => const Duration(seconds: 30);
+
+  @override
+  Future<void> onAutoRefresh() => _fetch(silent: true);
 
   @override
   void initState() {
@@ -30,17 +42,34 @@ class _RiwayatTransaksiScreenState extends State<RiwayatTransaksiScreen> {
   }
 
   Future<void> _fetch({bool silent = false}) async {
-    if (!silent) setState(() => _loading = true);
+    if (_sedangMemuat) return;
+    _sedangMemuat = true;
 
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token') ?? '';
-    final data = await ApiService.getAllTransaksi(token);
+    if (silent) {
+      if (mounted) setState(() => _refreshing = true);
+    } else {
+      setState(() => _loading = true);
+    }
 
-    if (!mounted) return;
-    setState(() {
-      _transaksis = data;
-      _loading = false;
-    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('token') ?? '';
+      final data = await ApiService.getAllTransaksi(token);
+
+      if (!mounted) return;
+      setState(() {
+        // Jaringan bermasalah membuat API mengembalikan list kosong. Saat
+        // refresh diam-diam, pertahankan data lama agar tidak tampak hilang.
+        final gagalDiamDiam = silent && data.isEmpty && _transaksis.isNotEmpty;
+        if (!gagalDiamDiam) {
+          _transaksis = data;
+        }
+        _loading = false;
+      });
+    } finally {
+      _sedangMemuat = false;
+      if (mounted) setState(() => _refreshing = false);
+    }
   }
 
   bool _cocokFilter(dynamic trx) {
@@ -74,9 +103,18 @@ class _RiwayatTransaksiScreenState extends State<RiwayatTransaksiScreen> {
         backgroundColor: AppColors.background,
         title: const Text('Transaction History'),
         titleTextStyle: Theme.of(context).textTheme.titleLarge,
+        actions: [
+          RefreshIconButton(
+            loading: _refreshing || _loading,
+            onPressed: () => _fetch(silent: true),
+            tooltip: 'Refresh data',
+            color: AppColors.textPrimary,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+        ],
       ),
       body: RefreshIndicator(
-        onRefresh: () => _fetch(silent: _transaksis.isNotEmpty),
+        onRefresh: () => _fetch(silent: true),
         color: AppColors.primary,
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
