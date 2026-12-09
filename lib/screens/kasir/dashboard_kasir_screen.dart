@@ -29,10 +29,10 @@ class _DashboardKasirScreenState extends State<DashboardKasirScreen>
   String _username = 'Cashier';
   DateTime? _terakhirDiperbarui;
 
-  /// Kasir melihat pesanan baru maksimal 30 detik setelah masuk, tanpa perlu
+  /// Kasir melihat pesanan baru maksimal 15 detik setelah masuk, tanpa perlu
   /// restart aplikasi.
   @override
-  Duration get autoRefreshInterval => const Duration(seconds: 30);
+  Duration get autoRefreshInterval => const Duration(seconds: 15);
 
   @override
   Future<void> onAutoRefresh() => _fetchTransaksi(silent: true);
@@ -153,7 +153,7 @@ class _DashboardKasirScreenState extends State<DashboardKasirScreen>
       SharedAxisPageRoute(
         page: RiwayatTransaksiScreen(initialData: _transaksis),
       ),
-    );
+    ).then((_) => _refreshManual());
   }
 
   @override

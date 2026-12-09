@@ -27,10 +27,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   String _username = 'Admin';
   DateTime? _terakhirDiperbarui;
 
-  /// Grafik dan ringkasan admin ikut ter-update tiap 30 detik tanpa perlu
+  /// Admin melihat transaksi baru maksimal 15 detik setelah masuk, tanpa perlu
   /// restart aplikasi.
   @override
-  Duration get autoRefreshInterval => const Duration(seconds: 30);
+  Duration get autoRefreshInterval => const Duration(seconds: 15);
 
   @override
   Future<void> onAutoRefresh() => _fetchTransaksi(silent: true);
@@ -147,8 +147,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     );
   }
 
-  void _buka(Widget page) {
-    Navigator.push(context, SharedAxisPageRoute(page: page));
+  Future<void> _buka(Widget page) async {
+    await Navigator.push(context, SharedAxisPageRoute(page: page));
+    if (!mounted) return;
+    _refreshManual();
   }
 
   @override

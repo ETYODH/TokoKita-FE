@@ -14,7 +14,7 @@ Aplikasi toko online multi-role berbasis Flutter untuk **pembeli**, **kasir**, d
 
 Dashboard kasir dan admin memuat ulang data dari server secara otomatis:
 
-- setiap 30 detik selama halaman sedang terbuka,
+- setiap 15 detik selama halaman sedang terbuka,
 - saat aplikasi kembali aktif dari background,
 - lewat tombol refresh di header atau tarik-ke-bawah (pull to refresh),
 - tombol refresh juga tersedia di halaman riwayat transaksi.

@@ -30,7 +30,7 @@ class _RiwayatTransaksiScreenState extends State<RiwayatTransaksiScreen>
 
   /// Riwayat juga ikut ter-update otomatis tanpa restart aplikasi.
   @override
-  Duration get autoRefreshInterval => const Duration(seconds: 30);
+  Duration get autoRefreshInterval => const Duration(seconds: 15);
 
   @override
   Future<void> onAutoRefresh() => _fetch(silent: true);
