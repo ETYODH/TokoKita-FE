@@ -10,6 +10,17 @@ Aplikasi toko online multi-role berbasis Flutter untuk **pembeli**, **kasir**, d
 | Kasir   | Dashboard, kelola produk (tambah/edit/hapus), dan riwayat transaksi         |
 | Admin   | Dashboard penjualan, kelola akun staff, dan laporan transaksi               |
 
+### Refresh data tanpa restart
+
+Dashboard kasir dan admin memuat ulang data dari server secara otomatis:
+
+- setiap 30 detik selama halaman sedang terbuka,
+- saat aplikasi kembali aktif dari background,
+- lewat tombol refresh di header atau tarik-ke-bawah (pull to refresh),
+- tombol refresh juga tersedia di halaman riwayat transaksi.
+
+Data lama tetap dipertahankan bila refresh otomatis gagal karena masalah jaringan.
+
 ## Teknologi
 
 - Flutter 3.x / Dart 3.x

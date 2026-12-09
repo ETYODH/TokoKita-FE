@@ -3,7 +3,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/app_transitions.dart';
 import '../../config/theme.dart';
 import '../../services/api_service.dart';
+import '../../utils/auto_refresh_mixin.dart';
 import '../../utils/formatters.dart';
+import '../../widgets/refresh_icon_button.dart';
 import '../../widgets/section_header.dart';
 import '../auth/login_staff_screen.dart';
 import '../kasir/riwayat_transaksi_screen.dart';
@@ -16,10 +18,22 @@ class AdminDashboardScreen extends StatefulWidget {
   State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
 }
 
-class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
+class _AdminDashboardScreenState extends State<AdminDashboardScreen>
+    with AutoRefreshMixin {
   List<dynamic> _transaksis = [];
   bool _loading = true;
+  bool _refreshing = false;
+  bool _sedangMemuat = false;
   String _username = 'Admin';
+  DateTime? _terakhirDiperbarui;
+
+  /// Grafik dan ringkasan admin ikut ter-update tiap 30 detik tanpa perlu
+  /// restart aplikasi.
+  @override
+  Duration get autoRefreshInterval => const Duration(seconds: 30);
+
+  @override
+  Future<void> onAutoRefresh() => _fetchTransaksi(silent: true);
 
   @override
   void initState() {
@@ -34,19 +48,40 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     await _fetchTransaksi();
   }
 
-  Future<void> _fetchTransaksi() async {
-    setState(() => _loading = true);
+  Future<void> _fetchTransaksi({bool silent = false}) async {
+    if (_sedangMemuat) return;
+    _sedangMemuat = true;
 
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token') ?? '';
-    final data = await ApiService.getAllTransaksi(token);
+    if (silent) {
+      if (mounted) setState(() => _refreshing = true);
+    } else {
+      setState(() => _loading = true);
+    }
 
-    if (!mounted) return;
-    setState(() {
-      _transaksis = data;
-      _loading = false;
-    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('token') ?? '';
+      final data = await ApiService.getAllTransaksi(token);
+
+      if (!mounted) return;
+      setState(() {
+        // Saat refresh diam-diam gagal (API mengembalikan list kosong karena
+        // jaringan bermasalah), pertahankan data lama agar layar tidak kosong.
+        final gagalDiamDiam = silent && data.isEmpty && _transaksis.isNotEmpty;
+        if (!gagalDiamDiam) {
+          _transaksis = data;
+          _terakhirDiperbarui = DateTime.now();
+        }
+        _loading = false;
+      });
+    } finally {
+      _sedangMemuat = false;
+      if (mounted) setState(() => _refreshing = false);
+    }
   }
+
+  /// Refresh manual dari tombol di header / tarik ke bawah.
+  Future<void> _refreshManual() => _fetchTransaksi(silent: true);
 
   static int _toInt(dynamic value) {
     if (value is num) return value.toInt();
@@ -121,7 +156,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: RefreshIndicator(
-        onRefresh: _fetchTransaksi,
+        onRefresh: _refreshManual,
         color: AppColors.primary,
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -134,6 +169,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 totalPendapatan: _totalPendapatan,
                 totalTransaksi: _totalTransaksi,
                 onLogout: _logout,
+                onRefresh: _refreshManual,
+                refreshing: _loading || _refreshing,
+                terakhirDiperbarui: _terakhirDiperbarui,
               ),
               const SizedBox(height: AppSpacing.xl),
 
@@ -169,7 +207,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                             SharedAxisPageRoute(page: DaftarAkunScreen()),
                           );
                           if (!mounted) return;
-                          _fetchTransaksi();
+                          _refreshManual();
                         },
                       ),
                       const Divider(indent: 68),
@@ -234,16 +272,26 @@ class _Header extends StatelessWidget {
   final int totalPendapatan;
   final int totalTransaksi;
   final VoidCallback onLogout;
+  final VoidCallback onRefresh;
+  final bool refreshing;
+  final DateTime? terakhirDiperbarui;
 
   const _Header({
     required this.username,
     required this.totalPendapatan,
     required this.totalTransaksi,
     required this.onLogout,
+    required this.onRefresh,
+    required this.refreshing,
+    required this.terakhirDiperbarui,
   });
 
   @override
   Widget build(BuildContext context) {
+    final tanggal = Formatters.tanggalPanjang(DateTime.now());
+    final subtitle = terakhirDiperbarui == null
+        ? 'Admin Panel • $tanggal'
+        : 'Admin Panel • $tanggal • Updated ${Formatters.jam(terakhirDiperbarui!)}';
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: const BoxDecoration(
@@ -308,7 +356,7 @@ class _Header extends StatelessWidget {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Admin Panel • ${Formatters.tanggalPanjang(DateTime.now())}',
+                              subtitle,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -318,6 +366,11 @@ class _Header extends StatelessWidget {
                             ),
                           ],
                         ),
+                      ),
+                      RefreshIconButton(
+                        loading: refreshing,
+                        onPressed: onRefresh,
+                        tooltip: 'Refresh data',
                       ),
                       IconButton(
                         tooltip: 'Logout',
