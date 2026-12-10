@@ -1,16 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/app_transitions.dart';
 import '../../config/theme.dart';
 import '../../services/api_service.dart';
+import '../../services/realtime_service.dart';
 import '../../utils/auto_refresh_mixin.dart';
 import '../../utils/formatters.dart';
+import '../../utils/order_utils.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/refresh_icon_button.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/transaction_card.dart';
 import '../auth/login_staff_screen.dart';
 import 'kelola_produk_screen.dart';
+import 'permintaan_pesanan_screen.dart';
 import 'riwayat_transaksi_screen.dart';
 
 class DashboardKasirScreen extends StatefulWidget {
@@ -27,7 +32,10 @@ class _DashboardKasirScreenState extends State<DashboardKasirScreen>
   bool _refreshing = false;
   bool _sedangMemuat = false;
   String _username = 'Cashier';
+  int _pendingCount = 0;
+  String _token = '';
   DateTime? _terakhirDiperbarui;
+  StreamSubscription<RealtimeEvent>? _realtimeSub;
 
   /// Kasir melihat pesanan baru maksimal 15 detik setelah masuk, tanpa perlu
   /// restart aplikasi.
@@ -35,7 +43,10 @@ class _DashboardKasirScreenState extends State<DashboardKasirScreen>
   Duration get autoRefreshInterval => const Duration(seconds: 15);
 
   @override
-  Future<void> onAutoRefresh() => _fetchTransaksi(silent: true);
+  Future<void> onAutoRefresh() async {
+    await _fetchTransaksi(silent: true);
+    await _fetchPendingCount();
+  }
 
   @override
   void initState() {
@@ -46,9 +57,41 @@ class _DashboardKasirScreenState extends State<DashboardKasirScreen>
   Future<void> _muatSemua() async {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
-    setState(() => _username = prefs.getString('username') ?? 'Cashier');
+    setState(() {
+      _username = prefs.getString('username') ?? 'Cashier';
+      _token = prefs.getString('token') ?? '';
+    });
+
+    RealtimeService.instance.connect();
+    _realtimeSub = RealtimeService.instance.events.listen((event) {
+      if (event.name == 'order:new' ||
+          event.name == 'order:updated' ||
+          event.name == 'payment:cash-requested') {
+        _fetchTransaksi(silent: true);
+        _fetchPendingCount();
+      }
+    });
 
     await _fetchTransaksi();
+    await _fetchPendingCount();
+  }
+
+  Future<void> _fetchPendingCount() async {
+    if (_token.isEmpty) return;
+    final data = await ApiService.getPendingOrders(_token);
+    if (!mounted) return;
+    setState(() {
+      _pendingCount = data.where((order) {
+        if (order is! Map) return false;
+        return OrderUtils.isWaitingApproval(Map<String, dynamic>.from(order));
+      }).length;
+    });
+  }
+
+  @override
+  void dispose() {
+    _realtimeSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _fetchTransaksi({bool silent = false}) async {
@@ -84,7 +127,17 @@ class _DashboardKasirScreenState extends State<DashboardKasirScreen>
   }
 
   /// Refresh manual dari tombol di header.
-  Future<void> _refreshManual() => _fetchTransaksi(silent: true);
+  Future<void> _refreshManual() async {
+    await _fetchTransaksi(silent: true);
+    await _fetchPendingCount();
+  }
+
+  void _bukaPermintaanPesanan() {
+    Navigator.push(
+      context,
+      SharedAxisPageRoute(page: const PermintaanPesananScreen()),
+    ).then((_) => _refreshManual());
+  }
 
   // --- Ringkasan hari ini ------------------------------------------------
   List<dynamic> get _transaksiHariIni {
@@ -213,6 +266,15 @@ class _DashboardKasirScreenState extends State<DashboardKasirScreen>
                       ),
                     ),
                   ],
+                ),
+              ),
+
+              const SizedBox(height: AppSpacing.md),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                child: _PermintaanPesananCard(
+                  jumlah: _pendingCount,
+                  onTap: _bukaPermintaanPesanan,
                 ),
               ),
 
@@ -575,6 +637,114 @@ class _QuickMenu extends StatelessWidget {
                       color: AppColors.primary,
                     ),
                   ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Menu Permintaan Pesanan
+// ---------------------------------------------------------------------------
+class _PermintaanPesananCard extends StatelessWidget {
+  final int jumlah;
+  final VoidCallback onTap;
+
+  const _PermintaanPesananCard({required this.jumlah, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: AppRadius.cardBorder,
+        boxShadow: AppShadows.soft,
+      ),
+      child: Material(
+        color: AppColors.surface,
+        borderRadius: AppRadius.cardBorder,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Row(
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: jumlah > 0
+                        ? AppColors.warning.withValues(alpha: 0.15)
+                        : AppColors.primarySoft,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(
+                    Icons.assignment_rounded,
+                    size: 23,
+                    color: jumlah > 0
+                        ? AppColors.warning
+                        : AppColors.primaryDark,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Order Requests',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        jumlah > 0
+                            ? '$jumlah order${jumlah == 1 ? '' : 's'} need your review'
+                            : 'No orders waiting for approval',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: jumlah > 0
+                              ? AppColors.warning
+                              : AppColors.textMuted,
+                          fontWeight: jumlah > 0
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (jumlah > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.warning,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                    ),
+                    child: Text(
+                      jumlah > 99 ? '99+' : '$jumlah',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: AppSpacing.sm),
+                const Icon(
+                  Icons.arrow_forward_rounded,
+                  size: 18,
+                  color: AppColors.primary,
                 ),
               ],
             ),

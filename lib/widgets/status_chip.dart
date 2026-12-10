@@ -14,10 +14,84 @@ class StatusChip extends StatelessWidget {
     this.tone = StatusTone.success,
   });
 
-  /// Menerjemahkan status dari backend ke tone + label yang enak dibaca.
+  /// Menerjemahkan status pesanan baru ke tone + label yang enak dibaca.
+  factory StatusChip.fromOrderStatus(String? status) {
+    final value = (status ?? '').toLowerCase();
+    switch (value) {
+      case 'waiting_approval':
+        return const StatusChip(
+          label: 'Waiting Approval',
+          tone: StatusTone.warning,
+        );
+      case 'approved':
+        return const StatusChip(label: 'Approved', tone: StatusTone.info);
+      case 'rejected':
+        return const StatusChip(label: 'Rejected', tone: StatusTone.danger);
+      case 'processing':
+        return const StatusChip(label: 'Processing', tone: StatusTone.info);
+      case 'ready_for_pickup':
+        return const StatusChip(
+          label: 'Ready for Pickup',
+          tone: StatusTone.success,
+        );
+      case 'delivering':
+        return const StatusChip(label: 'Delivering', tone: StatusTone.info);
+      case 'completed':
+        return const StatusChip(label: 'Completed', tone: StatusTone.success);
+      case 'cancelled':
+        return const StatusChip(label: 'Cancelled', tone: StatusTone.danger);
+      default:
+        return StatusChip.fromStatus(status);
+    }
+  }
+
+  factory StatusChip.fromPaymentStatus(String? status) {
+    final value = (status ?? 'pending').toLowerCase();
+    switch (value) {
+      case 'paid':
+        return const StatusChip(label: 'Paid', tone: StatusTone.success);
+      case 'pending':
+        return const StatusChip(
+          label: 'Payment Pending',
+          tone: StatusTone.warning,
+        );
+      case 'failed':
+        return const StatusChip(label: 'Payment Failed', tone: StatusTone.danger);
+      case 'expired':
+        return const StatusChip(label: 'Expired', tone: StatusTone.danger);
+      case 'cancelled':
+        return const StatusChip(label: 'Payment Cancelled', tone: StatusTone.danger);
+      default:
+        return StatusChip(label: status ?? 'Payment Pending');
+    }
+  }
+
+  /// Menerjemahkan status lama dari backend ke tone + label yang enak dibaca.
   factory StatusChip.fromStatus(String? status) {
     final value = (status ?? 'selesai').toLowerCase();
     switch (value) {
+      case 'waiting_approval':
+        return const StatusChip(
+          label: 'Waiting Approval',
+          tone: StatusTone.warning,
+        );
+      case 'approved':
+        return const StatusChip(label: 'Approved', tone: StatusTone.info);
+      case 'rejected':
+        return const StatusChip(label: 'Rejected', tone: StatusTone.danger);
+      case 'processing':
+        return const StatusChip(label: 'Processing', tone: StatusTone.info);
+      case 'ready_for_pickup':
+        return const StatusChip(
+          label: 'Ready for Pickup',
+          tone: StatusTone.success,
+        );
+      case 'delivering':
+        return const StatusChip(label: 'Delivering', tone: StatusTone.info);
+      case 'completed':
+        return const StatusChip(label: 'Completed', tone: StatusTone.success);
+      case 'cancelled':
+        return const StatusChip(label: 'Cancelled', tone: StatusTone.danger);
       case 'pending':
       case 'menunggu':
       case 'proses':

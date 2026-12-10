@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/app_transitions.dart';
 import '../../config/theme.dart';
 import '../../services/api_service.dart';
+import '../../services/realtime_service.dart';
 import '../../widgets/auth_shell.dart';
 import '../user/main_screen.dart';
 import 'register_user_screen.dart';
@@ -76,6 +77,8 @@ class _LoginUserScreenState extends State<LoginUserScreen> {
     );
     final rawId = user is Map ? user['id'] : null;
     if (rawId is num) await prefs.setInt('userId', rawId.toInt());
+
+    RealtimeService.instance.connect();
 
     if (!mounted) return;
     setState(() => _loading = false);

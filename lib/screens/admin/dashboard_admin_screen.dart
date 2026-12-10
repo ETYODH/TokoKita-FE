@@ -1,13 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/app_transitions.dart';
 import '../../config/theme.dart';
 import '../../services/api_service.dart';
+import '../../services/realtime_service.dart';
 import '../../utils/auto_refresh_mixin.dart';
 import '../../utils/formatters.dart';
+import '../../utils/order_utils.dart';
 import '../../widgets/refresh_icon_button.dart';
 import '../../widgets/section_header.dart';
 import '../auth/login_staff_screen.dart';
+import '../kasir/permintaan_pesanan_screen.dart';
 import '../kasir/riwayat_transaksi_screen.dart';
 import 'daftar_akun_screen.dart';
 
@@ -26,6 +31,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   bool _sedangMemuat = false;
   String _username = 'Admin';
   DateTime? _terakhirDiperbarui;
+  StreamSubscription<RealtimeEvent>? _realtimeSub;
 
   /// Admin melihat transaksi baru maksimal 15 detik setelah masuk, tanpa perlu
   /// restart aplikasi.
@@ -45,7 +51,23 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() => _username = prefs.getString('username') ?? 'Admin');
+
+    RealtimeService.instance.connect();
+    _realtimeSub = RealtimeService.instance.events.listen((event) {
+      if (event.name == 'order:new' ||
+          event.name == 'order:updated' ||
+          event.name == 'payment:cash-requested') {
+        _fetchTransaksi(silent: true);
+      }
+    });
+
     await _fetchTransaksi();
+  }
+
+  @override
+  void dispose() {
+    _realtimeSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _fetchTransaksi({bool silent = false}) async {
@@ -90,15 +112,22 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
 
   /// Ringkasan periode yang sama dengan grafik (7 hari terakhir) supaya angka
   /// di kartu statistik selalu cocok dengan total batang grafik.
-  List<_HariData> get _dataMingguan => _KartuGrafik.hitung(_transaksis);
+  /// Hanya transaksi yang sudah dibayar yang dihitung sebagai pendapatan.
+  List<dynamic> get _transaksiTerbayar => _transaksis.where((trx) {
+    if (trx is! Map) return false;
+    return OrderUtils.isPaid(Map<String, dynamic>.from(trx));
+  }).toList();
+
+  List<_HariData> get _dataMingguan => _KartuGrafik.hitung(_transaksiTerbayar);
 
   int get _totalPendapatan {
-    final bool adaTanggal = _transaksis.any(
+    final data = _transaksiTerbayar;
+    final bool adaTanggal = data.any(
       (trx) => Formatters.tanggalTransaksi(trx) != null,
     );
     if (!adaTanggal) {
       // Data lama tanpa tanggal: tetap tampilkan total keseluruhan.
-      return _transaksis.fold(
+      return data.fold(
         0,
         (sum, trx) => sum + (trx is Map ? _toInt(trx['totalHarga']) : 0),
       );
@@ -107,10 +136,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   }
 
   int get _totalTransaksi {
-    final bool adaTanggal = _transaksis.any(
+    final data = _transaksiTerbayar;
+    final bool adaTanggal = data.any(
       (trx) => Formatters.tanggalTransaksi(trx) != null,
     );
-    if (!adaTanggal) return _transaksis.length;
+    if (!adaTanggal) return data.length;
     return _dataMingguan.fold(0, (sum, hari) => sum + hari.jumlah);
   }
 
@@ -220,6 +250,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                         onTap: () => _buka(
                           RiwayatTransaksiScreen(initialData: _transaksis),
                         ),
+                      ),
+                      const Divider(indent: 68),
+                      _MenuAdmin(
+                        icon: Icons.assignment_outlined,
+                        title: 'Order Requests',
+                        subtitle: 'Approve or reject customer orders',
+                        onTap: () => _buka(const PermintaanPesananScreen()),
                       ),
                     ],
                   ),

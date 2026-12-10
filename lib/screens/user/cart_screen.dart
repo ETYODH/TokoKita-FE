@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../config/api_config.dart';
+import '../../config/app_transitions.dart';
 import '../../config/theme.dart';
 import '../../models/cart_model.dart';
-import '../../services/api_service.dart';
 import '../../utils/formatters.dart';
-import 'midtrans_webview_screen.dart';
-import 'struk_screen.dart';
+import '../auth/login_user_screen.dart';
+import 'checkout_screen.dart';
 
 class CartScreen extends StatefulWidget {
   const CartScreen({super.key});
@@ -17,127 +16,32 @@ class CartScreen extends StatefulWidget {
 }
 
 class _CartScreenState extends State<CartScreen> {
-  final _namaCtrl = TextEditingController();
-  final _alamatCtrl = TextEditingController();
-  final _emailCtrl = TextEditingController();
-  bool _loading = false;
-
-  @override
-  void dispose() {
-    _namaCtrl.dispose();
-    _alamatCtrl.dispose();
-    _emailCtrl.dispose();
-    super.dispose();
-  }
-
-  void _snack(String message, {bool isError = false}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          backgroundColor: isError ? AppColors.danger : AppColors.primaryDark,
-        ),
-      );
-  }
+  bool _checkingSession = false;
 
   Future<void> _checkout() async {
-    if (CartState.items.value.isEmpty || _loading) return;
+    if (CartState.items.value.isEmpty || _checkingSession) return;
 
-    final nama = _namaCtrl.text.trim();
-    final alamat = _alamatCtrl.text.trim();
-    final email = _emailCtrl.text.trim();
-
-    if (nama.isEmpty || alamat.isEmpty || email.isEmpty) {
-      _snack('Name, address, and email are required.', isError: true);
-      return;
-    }
-
-    final emailValid = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email);
-    if (!emailValid) {
-      _snack('Please enter a valid email address.', isError: true);
-      return;
-    }
-
-    final items = CartState.items.value
-        .map((e) => {'produkId': e.product.id, 'jumlah': e.qty})
-        .toList();
-    final totalHarga = CartState.total;
-    final orderId = 'TRX-${DateTime.now().millisecondsSinceEpoch}';
-
-    setState(() => _loading = true);
-
-    final midtransData = await ApiService.getMidtransToken(
-      orderId: orderId,
-      grossAmount: totalHarga,
-    );
-
-    if (!mounted) return;
-
-    if (midtransData == null || midtransData['redirect_url'] == null) {
-      setState(() => _loading = false);
-      _snack(
-        'Failed to start Midtrans payment. Please try again.',
-        isError: true,
-      );
-      return;
-    }
-
-    setState(() => _loading = false);
-
-    final paid = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => MidtransWebViewScreen(
-          redirectUrl: midtransData['redirect_url'].toString(),
-          orderId: orderId,
-          grossAmount: totalHarga,
-        ),
-      ),
-    );
-
-    if (paid != true || !mounted) return;
-
-    setState(() => _loading = true);
-
+    setState(() => _checkingSession = true);
     final prefs = await SharedPreferences.getInstance();
-    final userId = prefs.getInt('userId');
-
-    final transaksiResult = await ApiService.createTransaksiWithData(
-      items: items,
-      namaPembeli: nama,
-      alamat: alamat,
-      email: email,
-      userId: userId,
-    );
-
+    final token = prefs.getString('token') ?? '';
     if (!mounted) return;
-    setState(() => _loading = false);
+    setState(() => _checkingSession = false);
 
-    if (transaksiResult == null) {
-      _snack(
-        'Payment succeeded, but the order could not be saved. Please contact support.',
-        isError: true,
+    if (token.isEmpty) {
+      final loggedIn = await Navigator.push<bool>(
+        context,
+        FadePageRoute(page: const LoginUserScreen(kembaliSetelahLogin: true)),
       );
-      return;
+      if (loggedIn != true || !mounted) return;
     }
 
-    final cartData = List<CartItem>.from(CartState.items.value);
-    CartState.clear();
+    final items = List<CartItem>.from(CartState.items.value);
+    if (items.isEmpty) return;
 
-    Navigator.pushReplacement(
+    await Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => StrukScreen(
-          transaksiId: (transaksiResult['transaksiId'] as num?)?.toInt() ?? 0,
-          totalHarga:
-              (transaksiResult['totalHarga'] as num?)?.toInt() ?? totalHarga,
-          namaPembeli: nama,
-          email: email,
-          alamat: alamat,
-          items: cartData,
-        ),
+      SlideUpPageRoute(
+        page: CheckoutScreen(items: items, total: CartState.total),
       ),
     );
   }
@@ -148,7 +52,7 @@ class _CartScreenState extends State<CartScreen> {
       backgroundColor: AppColors.background,
       appBar: AppBar(
         title: Text(
-          'Cart',
+          'My Cart',
           style: Theme.of(
             context,
           ).textTheme.titleLarge?.copyWith(color: AppColors.primaryDark),
@@ -182,44 +86,7 @@ class _CartScreenState extends State<CartScreen> {
         valueListenable: CartState.items,
         builder: (context, items, _) {
           if (items.isEmpty) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(AppSpacing.xxl),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 88,
-                      height: 88,
-                      decoration: const BoxDecoration(
-                        color: AppColors.primarySoft,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.shopping_cart_outlined,
-                        size: 40,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-                    Text(
-                      'Your cart is empty',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.sm),
-                    Text(
-                      'Add some products and they will show up here.',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
+            return _EmptyCart();
           }
 
           return Column(
@@ -233,56 +100,163 @@ class _CartScreenState extends State<CartScreen> {
                     AppSpacing.xl,
                   ),
                   children: [
-                    _ShippingForm(
-                      namaCtrl: _namaCtrl,
-                      alamatCtrl: _alamatCtrl,
-                      emailCtrl: _emailCtrl,
-                    ),
+                    _CartHeader(count: CartState.totalQty),
                     const SizedBox(height: AppSpacing.lg),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Your Items',
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.sm,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.primarySoft,
-                            borderRadius: BorderRadius.circular(AppRadius.pill),
-                          ),
-                          child: Text(
-                            '${CartState.totalQty} items',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.primaryDark,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.md),
                     ...items.map((item) => _CartItemCard(item: item)),
                     const SizedBox(height: AppSpacing.xs),
-                    const _PaymentInfoCard(),
+                    _SummaryCard(
+                      totalQty: CartState.totalQty,
+                      total: CartState.total,
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.lg,
+                        vertical: AppSpacing.md,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.primarySoft,
+                        borderRadius: BorderRadius.circular(AppRadius.card),
+                        border: Border.all(
+                          color: AppColors.primary.withValues(alpha: 0.15),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.verified_user_outlined,
+                            size: 20,
+                            color: AppColors.primaryDark,
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: Text(
+                              'Your order will be reviewed by the cashier before payment.',
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.primaryDark,
+                                  ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
               _CheckoutBar(
-                loading: _loading,
+                loading: _checkingSession,
                 total: CartState.total,
                 onCheckout: _checkout,
               ),
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _EmptyCart extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.xxl),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 88,
+              height: 88,
+              decoration: const BoxDecoration(
+                color: AppColors.primarySoft,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.shopping_cart_outlined,
+                size: 40,
+                color: AppColors.primary,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            Text(
+              'Your cart is empty',
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              'Add some products and they will show up here.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CartHeader extends StatelessWidget {
+  final int count;
+
+  const _CartHeader({required this.count});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      decoration: BoxDecoration(
+        gradient: AppColors.primaryGradient,
+        borderRadius: AppRadius.cardBorder,
+        boxShadow: AppShadows.soft,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(
+              Icons.shopping_basket_rounded,
+              color: Colors.white,
+              size: 23,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$count item${count == 1 ? '' : 's'} ready to checkout',
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Review your items before placing the order.',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Colors.white.withValues(alpha: 0.82),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -309,12 +283,12 @@ class _CartItemCard extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(AppRadius.button),
             child: Container(
-              width: 76,
-              height: 76,
+              width: 78,
+              height: 78,
               color: AppColors.border,
-              child: item.product.gambar != null
+              child: item.product.gambarUrl != null
                   ? Image.network(
-                      '${ApiConfig.baseUrl}${item.product.gambar}',
+                      item.product.gambarUrl!,
                       fit: BoxFit.cover,
                       errorBuilder: (_, _, _) => const Icon(
                         Icons.image_outlined,
@@ -332,15 +306,32 @@ class _CartItemCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  item.product.namaProduk,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        item.product.namaProduk,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Remove item',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => CartState.remove(item.product.id),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: AppColors.textMuted,
+                        size: 18,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
                 Text(
                   Formatters.rupiah(item.product.harga),
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
@@ -369,13 +360,25 @@ class _CartItemCard extends StatelessWidget {
                       onTap: () => CartState.changeQty(item.product.id, 1),
                     ),
                     const Spacer(),
-                    IconButton(
-                      tooltip: 'Remove item',
-                      onPressed: () => CartState.remove(item.product.id),
-                      icon: const Icon(
-                        Icons.delete_outline_rounded,
-                        color: AppColors.danger,
-                      ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        const Text(
+                          'Subtotal',
+                          style: TextStyle(
+                            fontSize: 9,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                        Text(
+                          Formatters.rupiah(item.subtotal),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -411,159 +414,85 @@ class _QtyButton extends StatelessWidget {
   }
 }
 
-class _ShippingForm extends StatelessWidget {
-  final TextEditingController namaCtrl;
-  final TextEditingController alamatCtrl;
-  final TextEditingController emailCtrl;
+class _SummaryCard extends StatelessWidget {
+  final int totalQty;
+  final int total;
 
-  const _ShippingForm({
-    required this.namaCtrl,
-    required this.alamatCtrl,
-    required this.emailCtrl,
-  });
+  const _SummaryCard({required this.totalQty, required this.total});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      clipBehavior: Clip.antiAlias,
+      padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: AppRadius.cardBorder,
         boxShadow: AppShadows.soft,
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.lg,
-              14,
-              AppSpacing.lg,
-              10,
-            ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.local_shipping_outlined,
-                  color: AppColors.primary,
-                  size: 20,
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Subtotal',
+                  style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
                 ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(
-                    'Shipping Information',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+              ),
+              Text(
+                Formatters.rupiah(total),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Total items',
+                  style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                ),
+              ),
+              Text(
+                '$totalQty items',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ],
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+            child: Divider(height: 1),
+          ),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Total Payment',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
                   ),
                 ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          _ShippingField(
-            controller: namaCtrl,
-            icon: Icons.person_outline_rounded,
-            hint: 'Recipient name',
-          ),
-          const Divider(height: 1),
-          _ShippingField(
-            controller: emailCtrl,
-            icon: Icons.email_outlined,
-            hint: 'Email address',
-            keyboardType: TextInputType.emailAddress,
-          ),
-          const Divider(height: 1),
-          _ShippingField(
-            controller: alamatCtrl,
-            icon: Icons.location_on_outlined,
-            hint: 'Full address',
-            maxLines: 2,
-            textInputAction: TextInputAction.done,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ShippingField extends StatelessWidget {
-  final TextEditingController controller;
-  final IconData icon;
-  final String hint;
-  final TextInputAction textInputAction;
-  final TextInputType? keyboardType;
-  final int maxLines;
-
-  const _ShippingField({
-    required this.controller,
-    required this.icon,
-    required this.hint,
-    this.textInputAction = TextInputAction.next,
-    this.keyboardType,
-    this.maxLines = 1,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return TextField(
-      controller: controller,
-      textInputAction: textInputAction,
-      keyboardType: keyboardType,
-      maxLines: maxLines,
-      minLines: 1,
-      style: const TextStyle(fontSize: 14, color: AppColors.textPrimary),
-      decoration: InputDecoration(
-        hintText: hint,
-        prefixIcon: Icon(icon, size: 20),
-        filled: false,
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.lg,
-          vertical: AppSpacing.lg,
-        ),
-        border: InputBorder.none,
-        enabledBorder: InputBorder.none,
-        focusedBorder: InputBorder.none,
-        errorBorder: InputBorder.none,
-        focusedErrorBorder: InputBorder.none,
-      ),
-    );
-  }
-}
-
-class _PaymentInfoCard extends StatelessWidget {
-  const _PaymentInfoCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.lg,
-        vertical: AppSpacing.md,
-      ),
-      decoration: BoxDecoration(
-        color: AppColors.primarySoft,
-        borderRadius: BorderRadius.circular(AppRadius.card),
-        border: Border.all(color: AppColors.primary.withValues(alpha: 0.15)),
-      ),
-      child: Row(
-        children: [
-          const Icon(
-            Icons.lock_outline_rounded,
-            size: 20,
-            color: AppColors.primaryDark,
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Text(
-              'Secure payment with Midtrans',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: AppColors.primaryDark,
               ),
-            ),
+              Text(
+                Formatters.rupiah(total),
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primaryDark,
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -640,8 +569,8 @@ class _CheckoutBar extends StatelessWidget {
                         color: Colors.white,
                       ),
                     )
-                  : const Icon(Icons.payment_rounded, size: 19),
-              label: Text(loading ? 'Processing...' : 'Payment'),
+                  : const Icon(Icons.arrow_forward_rounded, size: 19),
+              label: Text(loading ? 'Checking...' : 'Checkout'),
             ),
           ],
         ),

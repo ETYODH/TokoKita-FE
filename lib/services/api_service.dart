@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
 import '../models/product_model.dart';
 import '../models/kategori_model.dart';
+import 'realtime_service.dart';
 
 /// Hasil permintaan API yang ramah untuk ditampilkan ke UI.
 class ApiResult {
@@ -121,6 +122,60 @@ class ApiService {
       'Gagal menghapus produk': 'Failed to delete product.',
       'Kategori berhasil dibuat': 'Category created successfully.',
       'Kategori berhasil diperbarui': 'Category updated successfully.',
+      'Silakan login terlebih dahulu.': 'Please log in first.',
+      'Pilih metode pengambilan: pickup atau delivery.':
+          'Choose a fulfillment method: pickup or delivery.',
+      'Nama penerima wajib diisi.': 'Recipient name is required.',
+      'Alamat lengkap wajib diisi.': 'Full address is required.',
+      'Email wajib diisi.': 'Email is required.',
+      'Format email tidak valid.': 'Please enter a valid email address.',
+      'Data item transaksi tidak valid': 'Invalid order item data.',
+      'Jumlah produk tidak valid': 'Invalid product quantity.',
+      'Pesanan berhasil dibuat dan menunggu persetujuan kasir.':
+          'Order created. Waiting for cashier approval.',
+      'Pesanan ini sudah diproses.': 'This order has already been processed.',
+      'Pesanan disetujui. Pelanggan dapat melanjutkan pembayaran.':
+          'Order approved. The customer can continue to payment.',
+      'Alasan penolakan wajib diisi.': 'Rejection reason is required.',
+      'Pesanan ditolak dan alasan sudah dikirim ke pelanggan.':
+          'Order rejected and the reason was sent to the customer.',
+      'Metode pembayaran tidak valid.': 'Invalid payment method.',
+      'Pembayaran baru bisa dilakukan setelah pesanan disetujui kasir.':
+          'Payment is available after the cashier approves your order.',
+      'Pesanan ini sudah dibayar.': 'This order has already been paid.',
+      'Silakan lanjutkan pembayaran yang sudah dibuat.':
+          'Please continue the payment that was already created.',
+      'Pembayaran tunai menunggu konfirmasi kasir.':
+          'Cash payment is waiting for cashier confirmation.',
+      'QRIS berhasil dibuat. Silakan scan QR di aplikasi.':
+          'QRIS created. Scan the QR code in the app.',
+      'Virtual Account berhasil dibuat.': 'Virtual Account created.',
+      'Pembayaran tunai dikonfirmasi. Status pesanan menjadi paid.':
+          'Cash payment confirmed. Payment status is now paid.',
+      'Status pesanan diperbarui.': 'Order status updated.',
+      'Pesanan ini sudah ditolak/dibatalkan.':
+          'This order has been rejected/cancelled.',
+      'Pesanan ini bukan pembayaran tunai.':
+          'This order is not a cash payment.',
+      'Pesanan belum disetujui kasir atau sudah tidak aktif.':
+          'This order has not been approved or is no longer active.',
+      'Pesanan harus dibayar terlebih dahulu sebelum diproses.':
+          'The order must be paid before it can be processed.',
+      'Pesanan yang sudah dibayar tidak bisa dibatalkan dari sini.':
+          'A paid order cannot be cancelled from here.',
+      'Anda tidak berhak melihat pesanan ini.':
+          'You are not allowed to view this order.',
+      'Anda tidak berhak membayar pesanan ini.':
+          'You are not allowed to pay for this order.',
+      'Pesanan tidak ditemukan': 'Order not found.',
+      'ID pesanan tidak valid': 'Invalid order ID.',
+      'Status pesanan tidak valid.': 'Invalid order status.',
+      'Gunakan endpoint persetujuan untuk status tersebut.':
+          'Use the approval action for that status.',
+      'Hanya admin yang dapat membuat akun staff.':
+          'Only an admin can create staff accounts.',
+      'Token admin tidak valid atau kadaluwarsa.':
+          'The admin session is invalid or has expired. Please log in again.',
     };
 
     final langsung = terjemahan[pesan];
@@ -177,6 +232,7 @@ class ApiService {
   }
 
   static Future<void> logout() async {
+    RealtimeService.instance.disconnect();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('token');
     await prefs.remove('role');
@@ -190,9 +246,20 @@ class ApiService {
     required String role,
   }) async {
     try {
+      // Registrasi pembeli bersifat publik. Akun kasir/admin wajib memakai
+      // token admin yang sedang login.
+      String token = '';
+      if (role != 'pembeli') {
+        final prefs = await SharedPreferences.getInstance();
+        token = prefs.getString('token') ?? '';
+      }
+
       final response = await http.post(
         Uri.parse(ApiConfig.register),
-        headers: {'Content-Type': 'application/json'},
+        headers: {
+          'Content-Type': 'application/json',
+          if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+        },
         body: jsonEncode({
           'username': username,
           'password': password,
@@ -441,6 +508,192 @@ class ApiService {
       return response.statusCode == 200;
     } catch (e) {
       return false;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Alur pesanan baru: checkout -> persetujuan kasir -> pembayaran
+  // -------------------------------------------------------------------------
+  static ApiResult _hasilResponse(
+    http.Response response, {
+    required String fallback,
+    int successCode = 200,
+  }) {
+    final body = _jsonMap(response);
+    if (response.statusCode == successCode && body != null) {
+      return ApiResult.berhasil(
+        data: body,
+        message: _pesanInggris(
+          body['message']?.toString() ?? fallback,
+        ),
+        statusCode: response.statusCode,
+      );
+    }
+
+    return ApiResult.gagal(
+      message: _pesanDariResponse(response, fallback),
+      statusCode: response.statusCode,
+      tunnelAuthRequired: _butuhAuthTunnel(response),
+    );
+  }
+
+  static Future<ApiResult> createOrder({
+    required List<Map<String, dynamic>> items,
+    required String metodePengambilan,
+    required String token,
+    String? namaPenerima,
+    String? alamat,
+    String? email,
+    String? telepon,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse(ApiConfig.transaksi),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({
+          'items': items,
+          'metodePengambilan': metodePengambilan,
+          'namaPenerima': namaPenerima,
+          'alamat': alamat,
+          'email': email,
+          'telepon': telepon,
+        }),
+      );
+
+      return _hasilResponse(
+        response,
+        successCode: 201,
+        fallback: 'Failed to create order.',
+      );
+    } catch (e) {
+      return ApiResult.gagal(message: 'Unable to connect to server: $e');
+    }
+  }
+
+  static Future<ApiResult> getOrderDetail(int id, String token) async {
+    try {
+      final response = await http.get(
+        Uri.parse(ApiConfig.order(id)),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+      return _hasilResponse(response, fallback: 'Failed to load order.');
+    } catch (e) {
+      return ApiResult.gagal(message: 'Unable to connect to server: $e');
+    }
+  }
+
+  static Future<List<dynamic>> getPendingOrders(String token) async {
+    try {
+      final response = await http.get(
+        Uri.parse(ApiConfig.pendingOrders),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data is List) return data;
+      }
+      return [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  static Future<ApiResult> approveOrder(int id, String token) async {
+    try {
+      final response = await http.post(
+        Uri.parse(ApiConfig.orderApprove(id)),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+      return _hasilResponse(response, fallback: 'Failed to approve order.');
+    } catch (e) {
+      return ApiResult.gagal(message: 'Unable to connect to server: $e');
+    }
+  }
+
+  static Future<ApiResult> rejectOrder(
+    int id,
+    String reason,
+    String token,
+  ) async {
+    try {
+      final response = await http.post(
+        Uri.parse(ApiConfig.orderReject(id)),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({'alasan': reason}),
+      );
+      return _hasilResponse(response, fallback: 'Failed to reject order.');
+    } catch (e) {
+      return ApiResult.gagal(message: 'Unable to connect to server: $e');
+    }
+  }
+
+  static Future<ApiResult> createPayment(
+    int id,
+    String method,
+    String token,
+  ) async {
+    try {
+      final response = await http.post(
+        Uri.parse(ApiConfig.orderPayment(id)),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({'metode': method}),
+      );
+      return _hasilResponse(response, fallback: 'Failed to create payment.');
+    } catch (e) {
+      return ApiResult.gagal(message: 'Unable to connect to server: $e');
+    }
+  }
+
+  static Future<ApiResult> checkPaymentStatus(int id, String token) async {
+    try {
+      final response = await http.get(
+        Uri.parse(ApiConfig.orderPaymentStatus(id)),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+      return _hasilResponse(response, fallback: 'Failed to check payment status.');
+    } catch (e) {
+      return ApiResult.gagal(message: 'Unable to connect to server: $e');
+    }
+  }
+
+  static Future<ApiResult> confirmCashPayment(int id, String token) async {
+    try {
+      final response = await http.post(
+        Uri.parse(ApiConfig.orderConfirmCash(id)),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+      return _hasilResponse(response, fallback: 'Failed to confirm cash payment.');
+    } catch (e) {
+      return ApiResult.gagal(message: 'Unable to connect to server: $e');
+    }
+  }
+
+  static Future<ApiResult> updateOrderStatus(
+    int id,
+    String status,
+    String token,
+  ) async {
+    try {
+      final response = await http.patch(
+        Uri.parse(ApiConfig.orderStatus(id)),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({'status': status}),
+      );
+      return _hasilResponse(response, fallback: 'Failed to update order status.');
+    } catch (e) {
+      return ApiResult.gagal(message: 'Unable to connect to server: $e');
     }
   }
 

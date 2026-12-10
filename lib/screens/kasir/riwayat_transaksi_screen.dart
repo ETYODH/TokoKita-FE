@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/theme.dart';
 import '../../services/api_service.dart';
+import '../../services/realtime_service.dart';
 import '../../utils/auto_refresh_mixin.dart';
 import '../../utils/formatters.dart';
+import '../../utils/order_utils.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/refresh_icon_button.dart';
 import '../../widgets/transaction_card.dart';
@@ -27,6 +31,7 @@ class _RiwayatTransaksiScreenState extends State<RiwayatTransaksiScreen>
   bool _refreshing = false;
   bool _sedangMemuat = false;
   int _filter = 0;
+  StreamSubscription<RealtimeEvent>? _realtimeSub;
 
   /// Riwayat juga ikut ter-update otomatis tanpa restart aplikasi.
   @override
@@ -38,7 +43,21 @@ class _RiwayatTransaksiScreenState extends State<RiwayatTransaksiScreen>
   @override
   void initState() {
     super.initState();
+    RealtimeService.instance.connect();
+    _realtimeSub = RealtimeService.instance.events.listen((event) {
+      if (event.name == 'order:new' ||
+          event.name == 'order:updated' ||
+          event.name == 'payment:cash-requested') {
+        _fetch(silent: true);
+      }
+    });
     _fetch(silent: _transaksis.isNotEmpty);
+  }
+
+  @override
+  void dispose() {
+    _realtimeSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _fetch({bool silent = false}) async {
@@ -74,23 +93,26 @@ class _RiwayatTransaksiScreenState extends State<RiwayatTransaksiScreen>
 
   bool _cocokFilter(dynamic trx) {
     if (_filter == 0) return true;
-    final status = trx is Map
-        ? (trx['status'] ?? 'selesai').toString().toLowerCase()
-        : 'selesai';
+    if (trx is! Map) return false;
 
-    final bool selesai =
-        status == 'selesai' || status == 'berhasil' || status == 'sukses';
-    final bool menunggu =
-        status == 'pending' || status == 'menunggu' || status == 'proses';
+    final order = Map<String, dynamic>.from(trx);
+    final status = OrderUtils.orderStatus(order).toLowerCase();
+    final selesai = status == 'completed';
+    final aktif =
+        status == 'waiting_approval' ||
+        status == 'approved' ||
+        status == 'processing' ||
+        status == 'ready_for_pickup' ||
+        status == 'delivering';
 
-    return _filter == 1 ? selesai : menunggu;
+    return _filter == 1 ? selesai : aktif;
   }
 
   int get _pendapatan => _transaksis.fold(0, (sum, trx) {
     if (trx is! Map) return sum;
-    final total = trx['totalHarga'];
-    if (total is num) return sum + total.toInt();
-    return sum + (int.tryParse(total?.toString() ?? '') ?? 0);
+    final order = Map<String, dynamic>.from(trx);
+    if (!OrderUtils.isPaid(order)) return sum;
+    return sum + OrderUtils.toInt(order['totalHarga']);
   });
 
   @override
