@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../config/app_transitions.dart';
 import '../../config/theme.dart';
 import '../../services/api_service.dart';
 import '../../services/realtime_service.dart';
 import '../../utils/formatters.dart';
 import '../../utils/order_utils.dart';
 import '../../widgets/status_chip.dart';
+import 'main_screen.dart';
 
 /// Halaman pembayaran pesanan yang sudah disetujui kasir.
 ///
@@ -26,12 +28,18 @@ class PaymentScreen extends StatefulWidget {
 }
 
 class _PaymentScreenState extends State<PaymentScreen> {
+  /// Jeda sebelum otomatis kembali ke Home setelah pembayaran berhasil.
+  static const Duration _jedaKembaliKeBeranda = Duration(seconds: 3);
+
   late Map<String, dynamic> _order = Map<String, dynamic>.from(widget.order);
   String _metodeDipilih = '';
   bool _busy = false;
   bool _checking = false;
   bool _gantiMetode = false;
+  bool _layarSukses = false;
+  late final bool _sudahPaidSaatDibuka = OrderUtils.isPaid(widget.order);
   Timer? _pollTimer;
+  Timer? _redirectTimer;
   StreamSubscription<RealtimeEvent>? _realtimeSub;
 
   int get _orderId => OrderUtils.toInt(_order['id']);
@@ -57,6 +65,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       if (!mounted) return;
       setState(() => _order = data);
       _aturPolling();
+      if (OrderUtils.isPaid(_order)) _tampilkanSukses();
     });
     _aturPolling();
   }
@@ -93,6 +102,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
         _gantiMetode = false;
       });
       _aturPolling();
+      if (OrderUtils.isPaid(_order)) {
+        _tampilkanSukses();
+        return;
+      }
     }
 
     _snack(result.message);
@@ -120,10 +133,37 @@ class _PaymentScreenState extends State<PaymentScreen> {
     _aturPolling();
 
     if (OrderUtils.isPaid(_order)) {
-      _snack('Payment received. Thank you!');
-    } else if (!silent) {
+      _tampilkanSukses();
+      return;
+    }
+
+    if (!silent) {
       _snack(result.message);
     }
+  }
+
+  /// Pembayaran baru saja lunas: tampilkan layar sukses yang rapi, lalu
+  /// otomatis berpindah ke Home supaya pelanggan tidak tertahan di halaman
+  /// pembayaran yang sudah tidak berguna.
+  void _tampilkanSukses() {
+    if (_layarSukses || !mounted) return;
+
+    _pollTimer?.cancel();
+    setState(() => _layarSukses = true);
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    unawaited(HapticFeedback.mediumImpact());
+
+    _redirectTimer?.cancel();
+    _redirectTimer = Timer(_jedaKembaliKeBeranda, _kembaliKeBeranda);
+  }
+
+  void _kembaliKeBeranda() {
+    if (!mounted) return;
+    _redirectTimer?.cancel();
+    Navigator.of(context).pushAndRemoveUntil(
+      FadePageRoute(page: const MainScreen(initialIndex: 0)),
+      (route) => false,
+    );
   }
 
   void _snack(String message, {bool isError = false}) {
@@ -147,12 +187,23 @@ class _PaymentScreenState extends State<PaymentScreen> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _redirectTimer?.cancel();
     _realtimeSub?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final paid = OrderUtils.isPaid(_order);
+    if (_layarSukses || (_sudahPaidSaatDibuka && paid)) {
+      return _PaymentSuccessView(
+        total: OrderUtils.toInt(_order['totalHarga']),
+        orderCode: OrderUtils.orderCode(_order),
+        autoReturn: _layarSukses,
+        onBackHome: _kembaliKeBeranda,
+      );
+    }
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -557,6 +608,163 @@ class _StatusPanel extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Layar sukses setelah pembayaran lunas. Dibuat ringkas dan rapi, lalu
+/// berpindah ke Home secara otomatis agar pelanggan tidak berhenti di halaman
+/// pembayaran yang sudah selesai.
+class _PaymentSuccessView extends StatelessWidget {
+  final int total;
+  final String orderCode;
+  final bool autoReturn;
+  final VoidCallback onBackHome;
+
+  const _PaymentSuccessView({
+    required this.total,
+    required this.orderCode,
+    required this.autoReturn,
+    required this.onBackHome,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.xl),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0.55, end: 1),
+                  duration: const Duration(milliseconds: 550),
+                  curve: Curves.easeOutBack,
+                  builder: (context, scale, child) =>
+                      Transform.scale(scale: scale, child: child),
+                  child: Container(
+                    width: 104,
+                    height: 104,
+                    decoration: BoxDecoration(
+                      gradient: AppColors.primaryGradient,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppColors.primary.withValues(alpha: 0.28),
+                          blurRadius: 28,
+                          offset: const Offset(0, 12),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.check_rounded,
+                      size: 54,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xl),
+                const Text(
+                  'Payment successful',
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                const Text(
+                  'Thank you! Your order will be processed by the store.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.55,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xl),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: AppRadius.cardBorder,
+                    boxShadow: AppShadows.soft,
+                  ),
+                  child: Column(
+                    children: [
+                      const Text(
+                        'TOTAL PAID',
+                        style: TextStyle(
+                          fontSize: 10,
+                          letterSpacing: 1.1,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        Formatters.rupiah(total),
+                        style: const TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primaryDark,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.primarySoft,
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                        ),
+                        child: Text(
+                          orderCode,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.primaryDark,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xl),
+                ElevatedButton.icon(
+                  onPressed: onBackHome,
+                  icon: const Icon(Icons.home_rounded, size: 19),
+                  label: const Text('Back to Home'),
+                ),
+                if (autoReturn) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Text(
+                        'Returning to home automatically...',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
